@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <title>虛空魔眼：修復增強版</title>
+    <style>
+        :root { --main-color: #00d2ff; --accent-color: #ff0000; }
+        body { margin: 0; display: flex; justify-content: center; align-items: center; height: 100vh; background: #000; overflow: hidden; font-family: 'Segoe UI', '微軟正黑體', sans-serif; }
+        #game-container { position: relative; border-radius: 12px; overflow: hidden; box-shadow: 0 0 50px rgba(255, 0, 0, 0.3); border: 2px solid #333; }
+        canvas { background: #050505; display: block; }
+
+        /* 首頁 UI */
+        #menu { 
+            position: absolute; inset: 0; background: rgba(0, 0, 0, 0.95); 
+            display: flex; flex-direction: row; justify-content: center; align-items: center; 
+            color: white; z-index: 100; padding: 40px; gap: 40px; transition: 0.5s;
+        }
+        .menu-left { flex: 1; display: flex; flex-direction: column; align-items: center; text-align: center; border-right: 1px solid #333; padding-right: 40px; }
+        .menu-right { flex: 1.2; display: flex; flex-direction: column; justify-content: center; }
+        
+        h1 { font-size: 32px; letter-spacing: 5px; color: var(--accent-color); text-shadow: 0 0 20px var(--accent-color); margin: 0 0 10px 0; }
+        input { background: #1a1a1a; border: 1px solid #444; color: white; padding: 12px; border-radius: 5px; width: 200px; text-align: center; margin-bottom: 15px; }
+        button { background: linear-gradient(45deg, #e94560, #950740); color: white; padding: 15px 50px; font-size: 18px; cursor: pointer; border: none; border-radius: 8px; font-weight: bold; transition: 0.3s; }
+        
+        .guide-box { background: rgba(255,255,255,0.05); padding: 20px; border-radius: 10px; border: 1px solid #333; }
+        .key { background: #444; padding: 2px 6px; border-radius: 4px; font-size: 12px; }
+
+        /* HUD */
+        .ui-hud { position: absolute; top: 20px; left: 20px; color: white; pointer-events: none; }
+        .hp-segment { display: inline-block; width: 30px; height: 10px; border-radius: 5px; margin-right: 5px; border: 1px solid #fff; transition: 0.4s; }
+        #boss-hud { position: absolute; top: 20px; right: 20px; width: 220px; display: none; }
+        #boss-fill { width: 100%; height: 8px; background: var(--accent-color); box-shadow: 0 0 10px red; transition: width 0.1s; }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <div id="menu">
+        <div class="menu-left">
+            <h1 id="main-title">VOID EYE</h1>
+            <div style="color:#666; font-size:12px; margin-bottom:20px;">GLOBAL ATTEMPTS: <span id="total-runs">51,204</span></div>
+            <input type="text" id="nickname" placeholder="輸入你的代號" maxlength="8">
+            <div style="margin-bottom:10px; font-size:14px; color:#aaa;">戰甲顏色</div>
+            <div style="display:flex; gap:15px; margin-bottom:25px;">
+                <div onclick="setPlayerColor('#fff')" style="width:25px; height:25px; background:#fff; border:2px solid #444; cursor:pointer;"></div>
+                <div onclick="setPlayerColor('#00d2ff')" style="width:25px; height:25px; background:#00d2ff; border:2px solid #444; cursor:pointer;"></div>
+                <div onclick="setPlayerColor('#39ff14')" style="width:25px; height:25px; background:#39ff14; border:2px solid #444; cursor:pointer;"></div>
+            </div>
+            <button onclick="startGame()">START MISSION</button>
+        </div>
+        <div class="menu-right">
+            <div class="guide-box">
+                <h3 style="color:var(--main-color); margin-top:0;">操作手冊</h3>
+                <p style="font-size:14px;"><span class="key">Space / ↑</span> 二段跳躍 | <span class="key">↓</span> 快速下墜</p>
+                <hr style="border:0; border-top:1px solid #333;">
+                <p style="font-size:14px; color:#39ff14;">🟢 <b>補血機制：</b> 每收集 10 枚金幣，自動恢復 1 點生命值！</p>
+                <p style="font-size:14px; color:cyan;">🔵 <b>強化核心：</b> 拾取後自動狂暴射擊！</p>
+            </div>
+        </div>
+    </div>
+
+    <div class="ui-hud">
+        <div style="font-size:18px; font-weight:bold;"><span id="display-name">HERO</span></div>
+        <div id="hp-container"></div>
+        <div style="font-size:12px; margin-top:5px; color:#888;">SCORE: <span id="score-text">0</span> | COINS: <span id="coin-text">0</span></div>
+    </div>
+    
+    <div id="boss-hud">
+        <div style="color:var(--accent-color); font-size:11px; font-weight:bold; margin-bottom:5px;">BOSS: 虛空魔眼</div>
+        <div style="width:100%; height:8px; background:#222; border-radius:4px; overflow:hidden;"><div id="boss-fill"></div></div>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+</div>
+
+<script>
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+canvas.width = 900; canvas.height = 450;
+
+let gameState = 'MENU', score = 0, coins = 0, frameCount = 0, playerColor = '#fff';
+const player = { x: 100, y: 350, w: 35, h: 55, dy: 0, jf: 15, g: 0.8, jc: 0, hp: 3, inv: 0, healFlash: 0 };
+const boss = { x: 1000, y: 200, w: 100, h: 100, hp: 100, active: false, dir: 1, hurt: 0 };
+
+let obstacles = [], bullets = [], bossBullets = [], powerUps = [], coinItems = [], particles = [];
+
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+function sfx(f, type='sine', d=0.1, v=0.1) {
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.type = type; o.connect(g); g.connect(audioCtx.destination);
+    o.frequency.setValueAtTime(f, audioCtx.currentTime);
+    g.gain.setTargetAtTime(v, audioCtx.currentTime, 0.05);
+    o.start(); o.stop(audioCtx.currentTime + d);
+}
+
+function setPlayerColor(c) { playerColor = c; sfx(800); }
+
+function startGame() {
+    document.getElementById('display-name').innerText = document.getElementById('nickname').value || "HERO";
+    document.getElementById('menu').style.display = 'none';
+    resetGame();
+    gameState = 'PLAYING';
+}
+
+function resetGame() {
+    score = 0; coins = 0; frameCount = 0;
+    obstacles = []; bullets = []; bossBullets = []; powerUps = []; coinItems = []; particles = [];
+    player.hp = 3; player.y = 350; player.inv = 0;
+    boss.active = false; boss.x = 1000; boss.hp = 100;
+    document.getElementById('boss-hud').style.display = 'none';
+    updateHPUI();
+}
+
+// *** 關鍵修復：補血邏輯 ***
+function updateHPUI() {
+    const container = document.getElementById('hp-container');
+    container.innerHTML = '';
+    for(let i=0; i<3; i++) {
+        let div = document.createElement('div');
+        div.className = 'hp-segment';
+        // 如果當前血量大於索引，顯示顏色
+        if (i < player.hp) {
+            div.style.background = playerColor;
+            div.style.boxShadow = `0 0 10px ${playerColor}`;
+            div.style.borderColor = "#fff";
+        } else {
+            div.style.background = "transparent";
+            div.style.boxShadow = "none";
+            div.style.borderColor = "#444";
+        }
+        container.appendChild(div);
+    }
+}
+
+function collectCoin() {
+    coins++;
+    score += 50;
+    sfx(1000, 'sine', 0.05, 0.05);
+    
+    // 每 10 枚補 1 滴血，上限 3 滴
+    if (coins % 10 === 0) {
+        if (player.hp < 3) {
+            player.hp++;
+            player.healFlash = 30; // 綠色閃爍特效
+            sfx(1200, 'sine', 0.2, 0.1);
+            updateHPUI(); // 強制更新介面
+        }
+    }
+}
+
+function takeDamage() {
+    if (player.inv > 0) return;
+    player.hp--;
+    player.inv = 60;
+    sfx(100, 'sawtooth', 0.2, 0.2);
+    updateHPUI();
+    if (player.hp <= 0) endGame("DEFEATED");
+}
+
+function update() {
+    if(gameState !== 'PLAYING') { requestAnimationFrame(update); return; }
+    frameCount++; score++;
+    if(player.inv > 0) player.inv--;
+    if(player.healFlash > 0) player.healFlash--;
+
+    ctx.clearRect(0,0,900,450);
+    ctx.fillStyle = '#050505'; ctx.fillRect(0,0,900,450);
+
+    // 玩家繪製
+    player.y += player.dy;
+    if(player.y + player.h < 400) player.dy += player.g;
+    else { player.y = 400 - player.h; player.dy = 0; player.jc = 0; }
+
+    if(player.inv % 10 < 5) {
+        ctx.shadowBlur = 15; 
+        // 補血時閃爍綠色，否則使用玩家顏色
+        ctx.shadowColor = player.healFlash > 0 ? "#39ff14" : playerColor;
+        ctx.fillStyle = player.healFlash > 0 ? "#39ff14" : playerColor;
+        ctx.fillRect(player.x, player.y, player.w, player.h);
+        ctx.fillStyle = "#000"; ctx.fillRect(player.x+22, player.y+10, 8, 8);
+        ctx.shadowBlur = 0;
+    }
+
+    // 地面
+    ctx.strokeStyle = "#333"; ctx.beginPath(); ctx.moveTo(0, 400); ctx.lineTo(900, 400); ctx.stroke();
+
+    // 魔王 (低空)
+    if(score > 600) {
+        boss.active = true;
+        document.getElementById('boss-hud').style.display = 'block';
+        if(boss.x > 650) boss.x -= 2;
+        boss.y += 4 * boss.dir;
+        if(boss.y < 120 || boss.y > 320) boss.dir *= -1;
+        
+        // 畫魔眼
+        ctx.save(); ctx.translate(boss.x+50, boss.y+50);
+        ctx.fillStyle = "#000"; ctx.shadowBlur=20; ctx.shadowColor="purple";
+        ctx.beginPath(); ctx.arc(0,0,50,0,7); ctx.fill();
+        let eh = 40 * Math.abs(Math.sin(frameCount*0.02));
+        ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.ellipse(0,0,30,Math.max(2,eh),0,0,7); ctx.fill();
+        ctx.fillStyle = "red"; ctx.beginPath(); ctx.arc(0,0,10*(eh/40),0,7); ctx.fill();
+        ctx.restore();
+
+        if(frameCount % 45 === 0) bossBullets.push({x: boss.x, y: boss.y+50, r: 10, s: 8});
+    }
+
+    // 金幣生成與碰撞
+    if(frameCount % 80 === 0) coinItems.push({x: 950, y: 150+Math.random()*200});
+    coinItems.forEach((c, i) => {
+        c.x -= 7; ctx.fillStyle = "#ff0055"; ctx.shadowBlur=10; ctx.shadowColor="red";
+        ctx.fillRect(c.x-5, c.y-5, 12, 12);
+        if(Math.hypot(player.x+15-c.x, player.y+25-c.y) < 30) {
+            coinItems.splice(i, 1); collectCoin();
+        }
+    });
+
+    // 障礙物
+    if(!boss.active && frameCount % 90 === 0) obstacles.push({x: 950, y: 365, w: 35, h: 35});
+    obstacles.forEach(o => {
+        o.x -= 8; ctx.fillStyle = "#444"; ctx.fillRect(o.x, o.y, o.w, o.h);
+        if(player.x < o.x+o.w && player.x+player.w > o.x && player.y < o.y+o.h && player.y+player.h > o.y) takeDamage();
+    });
+
+    // 魔王子彈
+    bossBullets.forEach((b, i) => {
+        b.x -= b.s; ctx.fillStyle = "#0f0"; ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, 7); ctx.fill();
+        if(Math.hypot(player.x+15-b.x, player.y+25-b.y) < 25) { bossBullets.splice(i, 1); takeDamage(); }
+    });
+
+    // 玩家子彈與強化道具
+    if(frameCount % 450 === 0) powerUps.push({x: 950, y: 250});
+    powerUps.forEach((p, i) => {
+        p.x -= 6; ctx.fillStyle = "cyan"; ctx.beginPath(); ctx.arc(p.x, p.y, 15, 0, 7); ctx.fill();
+        if(Math.hypot(player.x+15-p.x, player.y+25-p.y) < 30) {
+            powerUps.splice(i, 1);
+            let s=0; let t = setInterval(() => { bullets.push({x: player.x+30, y: player.y+25}); if(++s>20) clearInterval(t); }, 80);
+        }
+    });
+    bullets.forEach((b, i) => {
+        b.x += 15; ctx.fillStyle = "cyan"; ctx.fillRect(b.x, b.y, 20, 4);
+        if(boss.active && b.x > boss.x && b.x < boss.x+100 && b.y > boss.y && b.y < boss.y+100) {
+            bullets.splice(i, 1); boss.hp -= 2;
+            document.getElementById('boss-fill').style.width = boss.hp + "%";
+            if(boss.hp <= 0) endGame("VICTORY");
+        }
+    });
+
+    document.getElementById('score-text').innerText = score;
+    document.getElementById('coin-text').innerText = coins;
+    requestAnimationFrame(update);
+}
+
+function endGame(msg) {
+    gameState = 'MENU';
+    document.getElementById('main-title').innerText = msg;
+    document.getElementById('menu').style.display = 'flex';
+}
+
+window.addEventListener('keydown', e => {
+    if((e.code==='Space'||e.code==='ArrowUp') && player.jc < 2) { player.dy = -player.jf; player.jc++; sfx(400); }
+    if(e.code==='ArrowDown') player.dy += 15;
+});
+
+update();
+</script>
+</body>
+</html>
